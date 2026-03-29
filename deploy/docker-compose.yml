@@ -1,57 +1,44 @@
-version: "3.9"
-
 services:
   api:
     build:
       context: ..
       dockerfile: apps/api/Dockerfile
-    environment:
-      MONGO_URI: ${MONGO_URI:-mongodb://mongo:27017/galaxyforge}
-      MONGO_DB: ${MONGO_DB:-galaxyforge}
-      SECRET_KEY: ${SECRET_KEY:-galaxyforge-secret-change-in-production}
-      ACCESS_TOKEN_EXPIRE_DAYS: ${ACCESS_TOKEN_EXPIRE_DAYS:-30}
-    expose:
-      - "8000"
-    depends_on:
-      - mongo
     restart: unless-stopped
+    env_file: .env
+    environment:
+      - ASARTO_CORS_ORIGINS=http://167.172.227.119,http://localhost:3000
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ../Distribution.png:/app/Distribution.png:ro
+      - ../resources.json:/app/resources.json:ro
 
   web:
     build:
       context: ..
       dockerfile: apps/web/Dockerfile
+    restart: unless-stopped
     environment:
-      NEXT_PUBLIC_API_BASE: ${NEXT_PUBLIC_API_BASE:-http://localhost:8000}
-    expose:
-      - "3000"
+      - NEXT_PUBLIC_API_BASE=http://167.172.227.119
+    ports:
+      - "127.0.0.1:3000:3000"
     depends_on:
       - api
-    restart: unless-stopped
 
   caddy:
-    image: caddy:2.7.6
+    image: caddy:2-alpine
+    restart: unless-stopped
     ports:
       - "80:80"
       - "443:443"
-    environment:
-      DOMAIN: ${DOMAIN:-localhost}
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
       - api
       - web
-      - mongo
-    restart: unless-stopped
-
-  mongo:
-    image: mongo:7
-    restart: unless-stopped
-    volumes:
-      - mongo_data:/data/db
 
 volumes:
   caddy_data:
   caddy_config:
-  mongo_data:

@@ -1,0 +1,31 @@
+# GalaxyForge Caddyfile
+# No domain yet — serving on raw IP.
+# When a domain is ready, replace :80 with your domain name
+# and Caddy will auto-provision HTTPS via Let's Encrypt.
+
+:80 {
+    # Next.js frontend
+    handle /api/* {
+        reverse_proxy localhost:8000
+    }
+    handle /auth/* {
+        reverse_proxy localhost:8000
+    }
+    handle /projects/* {
+        reverse_proxy localhost:8000
+    }
+    handle /health {
+        reverse_proxy localhost:8000
+    }
+    handle /docs {
+        reverse_proxy localhost:8000
+    }
+    handle /openapi.json {
+        reverse_proxy localhost:8000
+    }
+
+    # Everything else → Next.js
+    handle {
+        reverse_proxy localhost:3000
+    }
+}
