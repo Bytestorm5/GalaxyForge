@@ -3,7 +3,7 @@
 # Usage: bash deploy/deploy.sh [server_ip]
 set -e
 
-SERVER="${1:-167.172.227.119}"
+SERVER="${1:-164.90.143.140}"
 REMOTE_DIR="/opt/galaxyforge"
 
 echo "==> Syncing code to $SERVER..."
@@ -15,3 +15,4 @@ echo "==> Building and restarting containers..."
 ssh root@$SERVER "cd $REMOTE_DIR && docker compose -f deploy/docker-compose.yml up -d --build"
 
 echo "==> Done. App running at http://$SERVER"
+
