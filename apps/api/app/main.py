@@ -3,11 +3,11 @@ from fastapi.middleware.cors import CORSMiddleware
 import os
 
 from .dependencies import get_settings
-from .routes import galaxy
+from .routes import auth, galaxy, projects
 
 settings = get_settings()
 
-app = FastAPI(title="GalaxyForge API", version="0.1.0")
+app = FastAPI(title="GalaxyForge API", version="0.2.0")
 
 raw_origins = os.getenv("ASARTO_CORS_ORIGINS", "*")
 cors_origins = [origin.strip() for origin in raw_origins.split(",") if origin.strip()]
@@ -27,6 +27,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(auth.router)
+app.include_router(projects.router)
 app.include_router(galaxy.router)
 
 

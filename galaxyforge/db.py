@@ -21,11 +21,35 @@ def _resolve_db_name() -> str:
 
 
 def _ensure_indexes(db: Database) -> None:
-    db["stars"].create_index("idx", unique=True)
-    db["hyperlanes"].create_index("idx", unique=True)
-    db["resource_definitions"].create_index("idx", unique=True)
-    db["countries"].create_index("idx", unique=True)
-    db["resources"].create_index("id", unique=True)
+    # Drop legacy single-field unique indexes on galaxy collections (replaced by
+    # compound project_id + idx indexes below).
+    for col, old_name in [
+        ("stars", "idx_1"),
+        ("hyperlanes", "idx_1"),
+        ("resource_definitions", "idx_1"),
+        ("countries", "idx_1"),
+        ("resources", "id_1"),
+    ]:
+        try:
+            db[col].drop_index(old_name)
+        except Exception:
+            pass
+
+    # Galaxy collections – scoped to project_id
+    db["stars"].create_index([("project_id", 1), ("idx", 1)], unique=True)
+    db["hyperlanes"].create_index([("project_id", 1), ("idx", 1)], unique=True)
+    db["resource_definitions"].create_index([("project_id", 1), ("idx", 1)], unique=True)
+    db["countries"].create_index([("project_id", 1), ("idx", 1)], unique=True)
+    db["resources"].create_index([("project_id", 1), ("id", 1)], unique=True)
+    db["galaxy_meta"].create_index("project_id", unique=True)
+
+    # User / project collections
+    db["users"].create_index("username", unique=True)
+    db["users"].create_index("email", unique=True)
+    db["projects"].create_index("owner_id")
+    db["project_members"].create_index(
+        [("project_id", 1), ("user_id", 1)], unique=True
+    )
 
 
 def get_database() -> Database:

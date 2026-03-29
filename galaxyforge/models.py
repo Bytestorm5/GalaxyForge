@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from datetime import datetime
 from math import log1p
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from bson import ObjectId
 from pydantic import BaseModel, Field, validator
 
 from .types import PlanetType, StarType
@@ -10,6 +12,8 @@ from .types import PlanetType, StarType
 
 Coordinate = Tuple[int, int]
 
+
+# ── Galaxy models ────────────────────────────────────────────────────────────
 
 class CelestialBody(BaseModel):
     name: str = ""
@@ -165,3 +169,33 @@ class Galaxy(BaseModel):
 def infrastructure_speed_multiplier(level: int) -> float:
     level = max(1, level)
     return 1.0 + 0.25 * log1p(level - 1)
+
+
+# ── Multi-user models ─────────────────────────────────────────────────────────
+
+class User(BaseModel):
+    id: str = Field(default_factory=lambda: str(ObjectId()))
+    username: str
+    email: str
+    hashed_password: str
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+
+    class Config:
+        populate_by_name = True
+
+
+class Project(BaseModel):
+    id: str = Field(default_factory=lambda: str(ObjectId()))
+    name: str
+    owner_id: str
+    public_view: bool = False
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+
+    class Config:
+        populate_by_name = True
+
+
+class ProjectMember(BaseModel):
+    project_id: str
+    user_id: str
+    role: str  # 'owner' | 'write' | 'view'

@@ -1,0 +1,29 @@
+{
+  "name": "galaxyforge-web",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint"
+  },
+  "dependencies": {
+    "@pixi/react": "^7.1.0",
+    "d3-delaunay": "^6.0.4",
+    "next": "^14.2.3",
+    "pixi.js": "^7.4.0",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "swr": "^2.2.4"
+  },
+  "devDependencies": {
+    "@types/d3-delaunay": "^6.0.4",
+    "@types/node": "^20.12.7",
+    "@types/react": "^18.2.23",
+    "@types/react-dom": "^18.2.9",
+    "eslint": "^8.57.0",
+    "eslint-config-next": "^14.2.3",
+    "typescript": "^5.4.5"
+  }
+}
