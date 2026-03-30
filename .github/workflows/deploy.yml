@@ -42,4 +42,4 @@ jobs:
       - name: Health check
         run: |
           sleep 10
-          curl --fail http://164.90.143.140/health || exit 1
+          curl --fail http://164.90.143.140/api/health || exit 1

@@ -1,8 +1,8 @@
-# GalaxyForge Caddyfile
-# All API routes are prefixed with /api/ to avoid colliding with Next.js pages.
-# When a domain is ready, replace :80 with your domain and Caddy auto-provisions HTTPS.
+# GalaxyForge — galaxyforge.yeruman.dev
+# Caddy auto-provisions TLS via Let's Encrypt.
+# NOTE: Cloudflare proxy is enabled (orange cloud), so set SSL mode to "Full" in CF dashboard.
 
-:80 {
+galaxyforge.yeruman.dev {
     # All API traffic → FastAPI
     handle /api/* {
         reverse_proxy api:8000
@@ -11,5 +11,12 @@
     # Everything else → Next.js frontend
     handle {
         reverse_proxy web:3000
+    }
+}
+
+# Keep HTTP health check reachable internally
+:80 {
+    handle /api/health {
+        reverse_proxy api:8000
     }
 }

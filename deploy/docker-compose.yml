@@ -6,7 +6,7 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
-      - ASARTO_CORS_ORIGINS=http://164.90.143.140,http://localhost:3000
+      - ASARTO_CORS_ORIGINS=https://galaxyforge.yeruman.dev,http://localhost:3000
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
@@ -19,7 +19,7 @@ services:
       dockerfile: apps/web/Dockerfile
     restart: unless-stopped
     environment:
-      - NEXT_PUBLIC_API_BASE=http://164.90.143.140
+      - NEXT_PUBLIC_API_BASE=https://galaxyforge.yeruman.dev
     ports:
       - "127.0.0.1:3000:3000"
     depends_on:
