@@ -397,6 +397,7 @@ export function GalaxyViewport({
         width={size.width}
         height={size.height}
         options={{ backgroundColor: 0x000000, antialias: true, resolution: 1 }}
+        style={{ pointerEvents: "none" }}
       >
         <Container
           position={viewMode === "system" ? [size.width / 2 + offset.x, size.height / 2 + offset.y] : [offset.x, offset.y]}
