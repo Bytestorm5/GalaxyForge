@@ -6,7 +6,7 @@ from pydantic import BaseModel, EmailStr
 from galaxyforge.auth import create_access_token, hash_password, verify_password
 from galaxyforge.storage import create_user, get_user_by_username
 
-router = APIRouter(prefix="/auth", tags=["auth"])
+router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
 class RegisterRequest(BaseModel):

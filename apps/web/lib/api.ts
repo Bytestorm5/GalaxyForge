@@ -55,13 +55,13 @@ export interface TokenResponse {
 
 export const authApi = {
   register: (username: string, email: string, password: string) =>
-    request<TokenResponse>("/auth/register", {
+    request<TokenResponse>("/api/auth/register", {
       method: "POST",
       body: JSON.stringify({ username, email, password }),
     }),
 
   login: (username: string, password: string) =>
-    request<TokenResponse>("/auth/login", {
+    request<TokenResponse>("/api/auth/login", {
       method: "POST",
       body: JSON.stringify({ username, password }),
     }),
@@ -70,36 +70,36 @@ export const authApi = {
 // ── Projects ──────────────────────────────────────────────────────────────────
 
 export const projectsApi = {
-  list: () => request<Project[]>("/projects"),
+  list: () => request<Project[]>("/api/projects"),
 
   create: (name: string, public_view: boolean) =>
-    request<Project>("/projects", {
+    request<Project>("/api/projects", {
       method: "POST",
       body: JSON.stringify({ name, public_view }),
     }),
 
-  get: (projectId: string) => request<Project>(`/projects/${projectId}`),
+  get: (projectId: string) => request<Project>(`/api/projects/${projectId}`),
 
   update: (projectId: string, data: { name?: string; public_view?: boolean }) =>
-    request<Project>(`/projects/${projectId}`, {
+    request<Project>(`/api/projects/${projectId}`, {
       method: "PATCH",
       body: JSON.stringify(data),
     }),
 
   delete: (projectId: string) =>
-    request<void>(`/projects/${projectId}`, { method: "DELETE" }),
+    request<void>(`/api/projects/${projectId}`, { method: "DELETE" }),
 
   listMembers: (projectId: string) =>
-    request<Member[]>(`/projects/${projectId}/members`),
+    request<Member[]>(`/api/projects/${projectId}/members`),
 
   addMember: (projectId: string, username: string, role: string) =>
     request<{ ok: boolean; user_id: string; username: string; role: string }>(
-      `/projects/${projectId}/members`,
+      `/api/projects/${projectId}/members`,
       { method: "POST", body: JSON.stringify({ username, role }) }
     ),
 
   removeMember: (projectId: string, userId: string) =>
-    request<void>(`/projects/${projectId}/members/${userId}`, {
+    request<void>(`/api/projects/${projectId}/members/${userId}`, {
       method: "DELETE",
     }),
 };
@@ -114,79 +114,79 @@ export interface GalaxyResponse {
 
 export const galaxyApi = (projectId: string) => ({
   get: () =>
-    request<GalaxyResponse>(`/projects/${projectId}/galaxy`),
+    request<GalaxyResponse>(`/api/projects/${projectId}/galaxy`),
 
   save: (galaxy: Galaxy, countries?: CountryDefinition[]) =>
-    request<GalaxyResponse>(`/projects/${projectId}/galaxy`, {
+    request<GalaxyResponse>(`/api/projects/${projectId}/galaxy`, {
       method: "POST",
       body: JSON.stringify({ galaxy, countries }),
     }),
 
   generate: (system_count: number, seed?: number) =>
-    request<GalaxyResponse>(`/projects/${projectId}/galaxy/generate`, {
+    request<GalaxyResponse>(`/api/projects/${projectId}/galaxy/generate`, {
       method: "POST",
       body: JSON.stringify({ system_count, seed }),
     }),
 
   generateSystem: (galaxy: Galaxy, star_index: number, seed?: number) =>
-    request<Record<string, unknown>>(`/projects/${projectId}/galaxy/generate-system`, {
+    request<Record<string, unknown>>(`/api/projects/${projectId}/galaxy/generate-system`, {
       method: "POST",
       body: JSON.stringify({ galaxy, star_index, seed }),
     }),
 
   updateStar: (starIdx: number, star: Star) =>
-    request<{ star: Star }>(`/projects/${projectId}/galaxy/star/${starIdx}`, {
+    request<{ star: Star }>(`/api/projects/${projectId}/galaxy/star/${starIdx}`, {
       method: "PATCH",
       body: JSON.stringify({ star }),
     }),
 
   updateStarMeta: (starIdx: number, fields: Partial<Star>) =>
-    request<{ ok: boolean }>(`/projects/${projectId}/galaxy/star/${starIdx}/meta`, {
+    request<{ ok: boolean }>(`/api/projects/${projectId}/galaxy/star/${starIdx}/meta`, {
       method: "PATCH",
       body: JSON.stringify(fields),
     }),
 
   addBody: (starIdx: number, body: object) =>
-    request<{ index: number }>(`/projects/${projectId}/galaxy/star/${starIdx}/body`, {
+    request<{ index: number }>(`/api/projects/${projectId}/galaxy/star/${starIdx}/body`, {
       method: "POST",
       body: JSON.stringify({ body }),
     }),
 
   updateBody: (starIdx: number, bodyIdx: number, body: object) =>
-    request<{ ok: boolean }>(`/projects/${projectId}/galaxy/star/${starIdx}/body/${bodyIdx}`, {
+    request<{ ok: boolean }>(`/api/projects/${projectId}/galaxy/star/${starIdx}/body/${bodyIdx}`, {
       method: "PATCH",
       body: JSON.stringify({ body }),
     }),
 
   deleteBody: (starIdx: number, bodyIdx: number) =>
-    request<{ ok: boolean }>(`/projects/${projectId}/galaxy/star/${starIdx}/body/${bodyIdx}`, {
+    request<{ ok: boolean }>(`/api/projects/${projectId}/galaxy/star/${starIdx}/body/${bodyIdx}`, {
       method: "DELETE",
     }),
 
   addStar: (star: Star, width: number, height: number) =>
-    request<{ index: number }>(`/projects/${projectId}/galaxy/star`, {
+    request<{ index: number }>(`/api/projects/${projectId}/galaxy/star`, {
       method: "POST",
       body: JSON.stringify({ star, width, height }),
     }),
 
   deleteStar: (starIdx: number) =>
-    request<{ ok: boolean }>(`/projects/${projectId}/galaxy/star/${starIdx}`, {
+    request<{ ok: boolean }>(`/api/projects/${projectId}/galaxy/star/${starIdx}`, {
       method: "DELETE",
     }),
 
   addHyperlane: (a: number, b: number) =>
-    request<{ index: number }>(`/projects/${projectId}/galaxy/hyperlane`, {
+    request<{ index: number }>(`/api/projects/${projectId}/galaxy/hyperlane`, {
       method: "POST",
       body: JSON.stringify({ a, b }),
     }),
 
   deleteHyperlane: (laneIdx: number) =>
-    request<{ ok: boolean }>(`/projects/${projectId}/galaxy/hyperlane/${laneIdx}`, {
+    request<{ ok: boolean }>(`/api/projects/${projectId}/galaxy/hyperlane/${laneIdx}`, {
       method: "DELETE",
     }),
 
   updateCountries: (countries: CountryDefinition[]) =>
-    request<{ countries: CountryDefinition[] }>(`/projects/${projectId}/galaxy/countries`, {
+    request<{ countries: CountryDefinition[] }>(`/api/projects/${projectId}/galaxy/countries`, {
       method: "PUT",
       body: JSON.stringify({ countries }),
     }),

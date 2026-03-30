@@ -39,7 +39,7 @@ from ..schemas.galaxy import (
     UpdateStarRequest,
 )
 
-router = APIRouter(prefix="/projects/{project_id}/galaxy", tags=["galaxy"])
+router = APIRouter(prefix="/api/projects/{project_id}/galaxy", tags=["galaxy"])
 
 _view_access = require_project_access("view")
 _write_access = require_project_access("write")

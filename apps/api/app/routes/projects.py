@@ -20,7 +20,7 @@ from galaxyforge.storage import (
 
 from ..dependencies import get_current_user, require_auth, require_project_access
 
-router = APIRouter(prefix="/projects", tags=["projects"])
+router = APIRouter(prefix="/api/projects", tags=["projects"])
 
 
 # ── Schemas ───────────────────────────────────────────────────────────────────

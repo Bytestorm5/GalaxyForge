@@ -63,6 +63,7 @@ async def log_requests(request: Request, call_next):
     return response
 
 
-@app.get("/health")
+@app.get("/api/health")
+@app.get("/health")  # keep for internal docker healthchecks
 def health():
     return {"status": "ok", "database": settings.mongo_db}

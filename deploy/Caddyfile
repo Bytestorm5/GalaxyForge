@@ -1,26 +1,10 @@
 # GalaxyForge Caddyfile
-# No domain yet — serving on raw IP.
-# When a domain is ready, replace :80 with your domain name
-# and Caddy will auto-provision HTTPS via Let's Encrypt.
+# All API routes are prefixed with /api/ to avoid colliding with Next.js pages.
+# When a domain is ready, replace :80 with your domain and Caddy auto-provisions HTTPS.
 
 :80 {
-    # FastAPI backend routes
+    # All API traffic → FastAPI
     handle /api/* {
-        reverse_proxy api:8000
-    }
-    handle /auth/* {
-        reverse_proxy api:8000
-    }
-    handle /projects/* {
-        reverse_proxy api:8000
-    }
-    handle /health {
-        reverse_proxy api:8000
-    }
-    handle /docs {
-        reverse_proxy api:8000
-    }
-    handle /openapi.json {
         reverse_proxy api:8000
     }
 
@@ -29,4 +13,3 @@
         reverse_proxy web:3000
     }
 }
-
