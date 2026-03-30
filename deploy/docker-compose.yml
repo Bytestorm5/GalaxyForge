@@ -1,8 +1,6 @@
 services:
   api:
-    build:
-      context: ..
-      dockerfile: apps/api/Dockerfile
+    image: ghcr.io/${IMAGE_OWNER:-bytestorm}/galaxyforge-api:${IMAGE_TAG:-latest}
     restart: unless-stopped
     env_file: .env
     environment:
@@ -10,13 +8,11 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
-      - ../Distribution.png:/app/Distribution.png:ro
-      - ../resources.json:/app/resources.json:ro
+      - ./Distribution.png:/app/Distribution.png:ro
+      - ./resources.json:/app/resources.json:ro
 
   web:
-    build:
-      context: ..
-      dockerfile: apps/web/Dockerfile
+    image: ghcr.io/${IMAGE_OWNER:-bytestorm}/galaxyforge-web:${IMAGE_TAG:-latest}
     restart: unless-stopped
     environment:
       - NEXT_PUBLIC_API_BASE=https://galaxyforge.yeruman.dev
@@ -42,4 +38,3 @@ services:
 volumes:
   caddy_data:
   caddy_config:
-
