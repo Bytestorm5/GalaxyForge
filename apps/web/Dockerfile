@@ -26,7 +26,7 @@ ENV NEXT_TELEMETRY_DISABLED=1
 
 COPY --from=builder /repo/apps/web/.next/standalone ./
 COPY --from=builder /repo/apps/web/.next/static ./.next/static
-COPY --from=builder /repo/apps/web/public ./public 2>/dev/null || true
+COPY --from=builder /repo/apps/web/public ./public
 
 EXPOSE 3000
 CMD ["node", "server.js"]
