@@ -1,22 +1,16 @@
-# GalaxyForge — galaxyforge.yeruman.dev
-# Caddy auto-provisions TLS via Let's Encrypt.
-# NOTE: Cloudflare proxy is enabled (orange cloud), so set SSL mode to "Full" in CF dashboard.
+{$DOMAIN:localhost} {
+  handle /api/* {
+    reverse_proxy api:8000
+  }
 
-galaxyforge.yeruman.dev {
-    # All API traffic → FastAPI
-    handle /api/* {
-        reverse_proxy api:8000
-    }
-
-    # Everything else → Next.js frontend
-    handle {
-        reverse_proxy web:3000
-    }
+  handle {
+    reverse_proxy web:3000
+  }
 }
 
-# Keep HTTP health check reachable internally
+# Keep HTTP health check reachable for CI
 :80 {
-    handle /api/health {
-        reverse_proxy api:8000
-    }
+  handle /api/health {
+    reverse_proxy api:8000
+  }
 }

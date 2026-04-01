@@ -4,7 +4,8 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
-      - ASARTO_CORS_ORIGINS=https://galaxyforge.yeruman.dev,http://localhost:3000
+      - MONGO_URI=${MONGO_URI}
+      - MONGO_DB=${MONGO_DB:-galaxyforge}
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
@@ -15,7 +16,7 @@ services:
     image: ghcr.io/${IMAGE_OWNER:-bytestorm}/galaxyforge-web:${IMAGE_TAG:-latest}
     restart: unless-stopped
     environment:
-      - NEXT_PUBLIC_API_BASE=https://galaxyforge.yeruman.dev
+      - NEXT_PUBLIC_API_BASE=/api
     ports:
       - "127.0.0.1:3000:3000"
     depends_on:

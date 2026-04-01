@@ -81,7 +81,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
           build-args: |
-            NEXT_PUBLIC_API_BASE=https://galaxyforge.yeruman.dev
+            NEXT_PUBLIC_API_BASE=/api
 
   deploy:
     name: Deploy to vekt-galaxyforge
@@ -104,7 +104,11 @@ jobs:
         run: |
           rsync -avz \
             -e "ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no" \
-            deploy/ Distribution.png resources.json \
+            deploy/ \
+            root@${{ secrets.DEPLOY_HOST }}:/opt/galaxyforge/
+          rsync -avz \
+            -e "ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no" \
+            Distribution.png resources.json \
             root@${{ secrets.DEPLOY_HOST }}:/opt/galaxyforge/
 
       - name: Pull images and restart (no build on server)
