@@ -22,6 +22,7 @@ class CelestialBody(BaseModel):
     angle_deg: float  # angle in degrees
     radius_km: float
     color: Tuple[int, int, int] | None = None
+    lore: str = ""  # free-form worldbuilding notes for this body
 
 
 class TimelineEvent(BaseModel):
@@ -50,7 +51,8 @@ class Star(BaseModel):
     x: int
     y: int
     name: str = ""
-    description: str = ""
+    description: str = ""  # short tagline (e.g. "A G type star")
+    lore: str = ""  # long-form worldbuilding notes for this system
     star_type: StarType = StarType.G
     admin_levels: List[Optional[int]] = Field(default_factory=lambda: [None, None, None, None])
     bodies: List[CelestialBody] = Field(default_factory=list)
@@ -89,23 +91,27 @@ class ResourceRegion(BaseModel):
 class ClusterDefinition(BaseModel):
     name: str
     color: Tuple[int, int, int] = Field(default_factory=lambda: (255, 255, 255))
+    lore: str = ""
 
 
 class ProvinceDefinition(BaseModel):
     name: str
     color: Tuple[int, int, int] = Field(default_factory=lambda: (255, 255, 255))
+    lore: str = ""
     clusters: List[ClusterDefinition] = Field(default_factory=list)
 
 
 class SectorDefinition(BaseModel):
     name: str
     color: Tuple[int, int, int] = Field(default_factory=lambda: (255, 255, 255))
+    lore: str = ""
     provinces: List[ProvinceDefinition] = Field(default_factory=list)
 
 
 class CountryDefinition(BaseModel):
     name: str
     color: Tuple[int, int, int]
+    lore: str = ""
     sectors: List[SectorDefinition] = Field(default_factory=list)
     timeline: Timeline = Field(default_factory=Timeline)
 
@@ -113,6 +119,7 @@ class CountryDefinition(BaseModel):
 class Galaxy(BaseModel):
     width: int
     height: int
+    overview: str = ""  # galaxy-wide codex / story overview
     stars: List[Star]
     hyperlanes: List[Hyperlane]
     resources: List[ResourceRegion] = Field(default_factory=list)

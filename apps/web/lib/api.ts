@@ -190,4 +190,10 @@ export const galaxyApi = (projectId: string) => ({
       method: "PUT",
       body: JSON.stringify({ countries }),
     }),
+
+  updateOverview: (overview: string) =>
+    request<{ overview: string }>(`/api/projects/${projectId}/galaxy/overview`, {
+      method: "PUT",
+      body: JSON.stringify({ overview }),
+    }),
 });

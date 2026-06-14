@@ -83,6 +83,7 @@ def load_galaxy(project_id: str) -> Galaxy:
     return Galaxy(
         width=int(meta.get("width", 0)),
         height=int(meta.get("height", 0)),
+        overview=str(meta.get("overview", "")),
         stars=stars,
         hyperlanes=hyperlanes,
         resources=resources,
@@ -98,6 +99,7 @@ def save_galaxy(project_id: str, galaxy: Galaxy) -> None:
             "$set": {
                 "width": int(galaxy.width),
                 "height": int(galaxy.height),
+                "overview": galaxy.overview,
                 "star_count": len(galaxy.stars),
                 "hyperlane_count": len(galaxy.hyperlanes),
                 "resource_count": len(galaxy.resources),
@@ -178,6 +180,15 @@ def save_country_definitions(project_id: str, countries: Iterable[CountryDefinit
     db["galaxy_meta"].update_one(
         {"project_id": project_id},
         {"$set": {"country_count": len(country_list)}},
+        upsert=True,
+    )
+
+
+def set_galaxy_overview(project_id: str, overview: str) -> None:
+    db = get_database()
+    db["galaxy_meta"].update_one(
+        {"project_id": project_id},
+        {"$set": {"overview": overview}},
         upsert=True,
     )
 

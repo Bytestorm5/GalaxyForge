@@ -33,3 +33,10 @@ build/renders/
 .pytest_cache/
 .coverage
 htmlcov/
+
+# Node / Next.js (web app)
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+npm-debug.log*

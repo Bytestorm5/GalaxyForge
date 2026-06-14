@@ -38,6 +38,7 @@ class UpdateStarRequest(BaseModel):
 class UpdateStarMetaRequest(BaseModel):
     name: str | None = None
     description: str | None = None
+    lore: str | None = None
     star_type: str | None = None
 
 
@@ -58,6 +59,10 @@ class HyperlaneRequest(BaseModel):
 
 class UpdateCountriesRequest(BaseModel):
     countries: list[CountryDefinition]
+
+
+class UpdateOverviewRequest(BaseModel):
+    overview: str = ""
 
 
 class GalaxyResponse(BaseModel):

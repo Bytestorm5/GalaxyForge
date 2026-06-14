@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { GalaxyViewport } from "../../../components/GalaxyViewport";
+import { NarrativeEditor, getNarrativeEntries } from "../../../components/NarrativeEditor";
 import { hexToRgb, rgbToHex } from "../../../lib/color";
 import { galaxyApi } from "../../../lib/api";
 import { useAuth } from "../../../lib/auth";
@@ -20,7 +21,8 @@ import type {
   ViewMode,
 } from "../../../lib/types";
 
-const POLL_INTERVAL_MS = 1000;
+const POLL_INTERVAL_MS = 2500;
+const AUTOSAVE_DEBOUNCE_MS = 700;
 const TIMELINE_MIN_YEAR = 2200;
 const TIMELINE_MAX_YEAR = 2399;
 const ADMIN_EVENT_TYPE = "admin_divisions";
@@ -152,6 +154,23 @@ const getCountryBorderRecency = (stars: Star[], year: number) => {
   return recency;
 };
 
+const SAVE_LABELS: Record<string, string> = {
+  idle: "Ready",
+  unsaved: "Unsaved changes",
+  saving: "Saving…",
+  saved: "All changes saved",
+  error: "Save failed — retrying on next edit",
+};
+
+function SaveStatus({ state }: { state: "idle" | "unsaved" | "saving" | "saved" | "error" }) {
+  return (
+    <span className={`save-status ${state}`} aria-live="polite">
+      <span className="dot" />
+      {SAVE_LABELS[state]}
+    </span>
+  );
+}
+
 export default function ProjectEditorPage() {
   const { id: projectId } = useParams<{ id: string }>();
   const { user, loading: authLoading } = useAuth();
@@ -170,6 +189,9 @@ export default function ProjectEditorPage() {
   const [countryDefs, setCountryDefs] = useState<CountryDefinition[]>([]);
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState("");
+  const [saveState, setSaveState] = useState<"idle" | "unsaved" | "saving" | "saved" | "error">("idle");
+  const [showCodex, setShowCodex] = useState(false);
+  const [overviewDraft, setOverviewDraft] = useState("");
   const [adminDraft, setAdminDraft] = useState<Record<number, string>>({});
   const [newDivisionName, setNewDivisionName] = useState("");
   const [newBodyName, setNewBodyName] = useState("");
@@ -189,6 +211,8 @@ export default function ProjectEditorPage() {
   const pollInFlight = useRef(false);
   const saveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const suppressAutosaveRef = useRef(false);
+  const countriesSaveRef = useRef<NodeJS.Timeout | null>(null);
+  const overviewSaveRef = useRef<NodeJS.Timeout | null>(null);
 
   const adminLevelsByStar = useMemo(() => {
     if (!galaxy) return [];
@@ -209,7 +233,20 @@ export default function ProjectEditorPage() {
   const countryBorderRecency = useMemo(() =>
     getCountryBorderRecency(galaxy?.stars || [], timelineYear), [galaxy, timelineYear]);
 
+  // History markers shown on the timeline for the currently-focused entity.
+  const timelineMarkers = useMemo<number[]>(() => {
+    let events: TimelineEvent[] = [];
+    if (viewMode === "system" && editedStar) {
+      events = editedStar.timeline?.events || [];
+    } else if (editMode === "political" && activeCountryTimeline != null) {
+      events = countryDefs[activeCountryTimeline]?.timeline?.events || [];
+    }
+    const years = getNarrativeEntries(events).map((e) => e.event.year);
+    return Array.from(new Set(years)).filter((y) => y >= TIMELINE_MIN_YEAR && y <= TIMELINE_MAX_YEAR);
+  }, [viewMode, editedStar, editMode, activeCountryTimeline, countryDefs]);
+
   useEffect(() => { setTimelineInput(String(timelineYear)); }, [timelineYear]);
+  useEffect(() => { if (!showCodex) setOverviewDraft(galaxy?.overview ?? ""); }, [galaxy?.overview, showCodex]);
 
   const getDivisionOptions = (level: number, adminLevels: (number | null)[]): string[] => {
     if (level === 0) return displayCountryDefs.map((c) => c.name);
@@ -237,37 +274,38 @@ export default function ProjectEditorPage() {
   }, [timelineYear]);
 
   const saveCountries = useCallback(async (countries: CountryDefinition[]) => {
-    try { await api.updateCountries(countries); } catch (err) { console.error(err); setStatus("Failed to save countries."); }
+    setSaveState("saving");
+    try { await api.updateCountries(countries); setSaveState("saved"); }
+    catch (err) { console.error(err); setStatus("Failed to save countries."); setSaveState("error"); }
   }, [api]);
 
-  const updateStarMetaOnServer = useCallback(async (starId: number, fields: Partial<Star>) => {
-    try { await api.updateStarMeta(starId, fields); } catch (err) { console.error(err); setStatus("Failed to save star metadata."); }
+  const queueSaveCountries = useCallback((countries: CountryDefinition[]) => {
+    setSaveState("unsaved");
+    if (countriesSaveRef.current) clearTimeout(countriesSaveRef.current);
+    countriesSaveRef.current = setTimeout(() => saveCountries(countries), AUTOSAVE_DEBOUNCE_MS);
+  }, [saveCountries]);
+
+  const saveOverview = useCallback(async (overview: string) => {
+    setSaveState("saving");
+    try { await api.updateOverview(overview); setSaveState("saved"); }
+    catch (err) { console.error(err); setStatus("Failed to save codex."); setSaveState("error"); }
   }, [api]);
 
-  const addBodyOnServer = useCallback(async (starId: number, body: CelestialBody, oldGalaxy?: Galaxy) => {
-    try {
-      const res = await api.addBody(starId, body);
-      if (res == null && oldGalaxy) setGalaxy(oldGalaxy);
-    } catch (err) { console.error(err); setStatus("Failed to add body."); if (oldGalaxy) setGalaxy(oldGalaxy); }
-  }, [api]);
-
-  const updateBodyOnServer = useCallback(async (starId: number, bodyIdx: number, body: CelestialBody, oldGalaxy?: Galaxy) => {
-    try { await api.updateBody(starId, bodyIdx, body); } catch (err) { console.error(err); setStatus("Failed to update body."); if (oldGalaxy) setGalaxy(oldGalaxy); }
-  }, [api]);
-
-  const deleteBodyOnServer = useCallback(async (starId: number, bodyIdx: number, oldGalaxy?: Galaxy) => {
-    try { await api.deleteBody(starId, bodyIdx); } catch (err) { console.error(err); setStatus("Failed to delete body."); if (oldGalaxy) setGalaxy(oldGalaxy); }
-  }, [api]);
+  const queueSaveOverview = useCallback((overview: string) => {
+    setSaveState("unsaved");
+    if (overviewSaveRef.current) clearTimeout(overviewSaveRef.current);
+    overviewSaveRef.current = setTimeout(() => saveOverview(overview), AUTOSAVE_DEBOUNCE_MS);
+  }, [saveOverview]);
 
   const updateStarOnServer = useCallback(async (starId: number, star: Star, oldGalaxy?: Galaxy) => {
-    setLoading(true);
+    setSaveState("saving");
     try {
       await api.updateStar(starId, star);
-      setStatus("Star saved.");
+      setSaveState("saved");
     } catch (err) {
-      console.error(err); setStatus("Failed to save star.");
+      console.error(err); setStatus("Failed to save star."); setSaveState("error");
       if (oldGalaxy) { setGalaxy(oldGalaxy); if (selectedStar === starId) setEditedStar(buildEditableStar(oldGalaxy.stars[starId])); }
-    } finally { setLoading(false); }
+    }
   }, [api, selectedStar, buildEditableStar]);
 
   const saveStar = useCallback(async () => {
@@ -289,8 +327,10 @@ export default function ProjectEditorPage() {
 
   useEffect(() => {
     if (suppressAutosaveRef.current) { suppressAutosaveRef.current = false; return; }
+    if (!editedStar) return;
+    setSaveState("unsaved");
     if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
-    saveTimeoutRef.current = setTimeout(() => { if (editedStar) saveStar(); }, 1000);
+    saveTimeoutRef.current = setTimeout(() => { saveStar(); }, AUTOSAVE_DEBOUNCE_MS);
     return () => { if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current); };
   }, [editedStar, saveStar]);
 
@@ -576,20 +616,44 @@ export default function ProjectEditorPage() {
     if (!editedStar || selectedStar === undefined) return;
     const name = newBodyName.trim() || `Body ${editedStar.bodies.length + 1}`;
     const maxDistance = editedStar.bodies.reduce((acc, body) => Math.max(acc, body.distance_au), 0);
-    const newBody: CelestialBody = { name, type: newBodyType, distance_au: Math.max(0.3, maxDistance + 0.5), angle_deg: 0, radius_km: 1000 };
+    const newBody: CelestialBody = { name, type: newBodyType, distance_au: Math.max(0.3, maxDistance + 0.5), angle_deg: 0, radius_km: 1000, lore: "" };
     const newBodies = [...editedStar.bodies, newBody];
-    if (galaxy && selectedStar != null) {
-      const oldGalaxy = galaxy;
-      const newGalaxy = { ...galaxy, stars: [...galaxy.stars] };
-      newGalaxy.stars[selectedStar] = { ...editedStar, bodies: newBodies };
-      setGalaxy(newGalaxy);
-      addBodyOnServer(selectedStar, newBody, oldGalaxy);
-    }
-    suppressAutosaveRef.current = true;
     setEditedStar({ ...editedStar, bodies: newBodies });
+    syncCanvasStar({ ...editedStar, bodies: newBodies });
     setSelection({ type: "body", starId: selectedStar, bodyIdx: newBodies.length - 1 });
     setNewBodyName("");
-  }, [editedStar, selectedStar, newBodyName, newBodyType, galaxy, addBodyOnServer]);
+  }, [editedStar, selectedStar, newBodyName, newBodyType]);
+
+  // ── Local-only field updaters (persisted by the debounced autosave) ──────────
+  // Mirror a structural change onto the galaxy immediately so the canvas stays
+  // in sync (text edits stay editedStar-only and flush via autosave).
+  const syncCanvasStar = useCallback((nextStar: Star) => {
+    setGalaxy((prev) => {
+      if (!prev || selectedStar == null) return prev;
+      const stars = [...prev.stars];
+      stars[selectedStar] = nextStar;
+      return { ...prev, stars };
+    });
+  }, [selectedStar]);
+
+  const patchEditedStar = useCallback((patch: Partial<Star>) => {
+    setEditedStar((prev) => (prev ? { ...prev, ...patch } : prev));
+  }, []);
+
+  const patchEditedBody = useCallback((patch: Partial<CelestialBody>) => {
+    if (!editedStar || selection?.type !== "body") return;
+    const idx = selection.bodyIdx;
+    if (!editedStar.bodies[idx]) return;
+    const nextBody = { ...editedStar.bodies[idx], ...patch };
+    const bodies = [...editedStar.bodies];
+    bodies[idx] = nextBody;
+    setEditedBody(nextBody);
+    setEditedStar({ ...editedStar, bodies });
+  }, [editedStar, selection]);
+
+  const setStarTimelineEvents = useCallback((events: TimelineEvent[]) => {
+    setEditedStar((prev) => (prev ? { ...prev, timeline: { events } } : prev));
+  }, []);
 
   const handleSelect = useCallback((sel: Selection) => {
     setSelection(sel);
@@ -627,32 +691,36 @@ export default function ProjectEditorPage() {
 
   return (
     <div className="app">
-      {/* Top tab bar */}
-      <div style={{ position: "absolute", top: 0, left: 0, right: 0, zIndex: 10, display: "flex", alignItems: "center", gap: "6px", padding: "10px 18px", background: "rgba(10,12,18,0.85)", borderBottom: "1px solid rgba(158,252,255,0.08)", pointerEvents: "auto" }}>
-        <Link href="/projects" style={{ fontSize: "13px", marginRight: "8px" }}>
-          <button style={{ fontSize: "12px", padding: "5px 10px" }}>← Projects</button>
-        </Link>
-        <Link href={`/projects/${projectId}/settings`}>
-          <button style={{ fontSize: "12px", padding: "5px 10px" }}>Settings</button>
-        </Link>
-        <div style={{ width: "1px", height: "24px", background: "rgba(158,252,255,0.12)", margin: "0 6px" }} />
-        {(["view", "geography", "political"] as EditMode[]).map((mode) => (
-          <button
-            key={mode}
-            onClick={() => setEditMode(mode)}
-            style={{
-              fontSize: "12px", padding: "5px 10px",
-              background: editMode === mode ? "rgba(158,252,255,0.18)" : "rgba(255,255,255,0.04)",
-              borderColor: editMode === mode ? "rgba(158,252,255,0.5)" : "rgba(158,252,255,0.15)",
-            }}
-          >
-            {mode.charAt(0).toUpperCase() + mode.slice(1)}
-          </button>
-        ))}
+      {/* Top toolbar */}
+      <div className="editor-topbar">
+        <span className="brand">GalaxyForge</span>
+        <Link href="/projects"><button className="btn btn-sm btn-ghost">← Projects</button></Link>
+        <Link href={`/projects/${projectId}/settings`}><button className="btn btn-sm btn-ghost">Settings</button></Link>
+        <div className="topbar-divider" />
+        <div className="seg" role="tablist" aria-label="Edit mode">
+          {(["view", "geography", "political"] as EditMode[]).map((mode) => (
+            <button
+              key={mode}
+              className={editMode === mode ? "active" : ""}
+              title={mode === "view" ? "Read & explore" : mode === "geography" ? "Place stars & hyperlanes (shift-click to add)" : "Paint political borders"}
+              onClick={() => setEditMode(mode)}
+            >
+              {mode.charAt(0).toUpperCase() + mode.slice(1)}
+            </button>
+          ))}
+        </div>
+        <button
+          className={`btn btn-sm ${showCodex ? "" : "btn-ghost"}`}
+          onClick={() => { setShowCodex((s) => !s); if (!showCodex) handleDeselect(); }}
+        >
+          📖 Codex
+        </button>
+        <div className="topbar-spacer" />
+        <SaveStatus state={saveState} />
       </div>
 
       {/* Viewport */}
-      <div style={{ position: "absolute", inset: 0, paddingTop: "48px", paddingBottom: "72px" }}>
+      <div className="editor-stage">
         <GalaxyViewport
           galaxy={galaxy}
           selection={selection}
@@ -677,22 +745,23 @@ export default function ProjectEditorPage() {
       {/* Context menu */}
       {contextMenu && (
         <div
-          style={{ position: "fixed", left: contextMenu.x, top: contextMenu.y, background: "rgba(15,20,30,0.96)", border: "1px solid rgba(158,252,255,0.15)", borderRadius: "10px", zIndex: 1000, display: "flex", flexDirection: "column", overflow: "hidden" }}
+          className="ctx-menu"
+          style={{ left: contextMenu.x, top: contextMenu.y }}
           onMouseLeave={() => setContextMenu(null)}
         >
           {contextMenu.type === "star" && editMode === "geography" && (
             <>
-              <button style={{ borderRadius: 0, border: "none", borderBottom: "1px solid rgba(158,252,255,0.08)", fontSize: "13px" }} onClick={() => {
+              <button onClick={() => {
                 if (!galaxy || contextMenu.id === undefined) return;
                 const oldGalaxy = galaxy;
                 const newGalaxy = { ...galaxy, stars: galaxy.stars.filter((_, i) => i !== contextMenu.id), hyperlanes: galaxy.hyperlanes.filter((l) => l.a !== contextMenu.id && l.b !== contextMenu.id).map((l) => ({ a: l.a > contextMenu.id! ? l.a - 1 : l.a, b: l.b > contextMenu.id! ? l.b - 1 : l.b })) };
                 setGalaxy(newGalaxy); removeStarOnServer(contextMenu.id, oldGalaxy); setContextMenu(null);
               }}>Remove star</button>
-              <button style={{ borderRadius: 0, border: "none", fontSize: "13px" }} onClick={() => { setAddingHyperlane(true); setHyperlaneFrom(contextMenu.id!); setContextMenu(null); }}>Add hyperlane</button>
+              <button onClick={() => { setAddingHyperlane(true); setHyperlaneFrom(contextMenu.id!); setContextMenu(null); }}>Add hyperlane</button>
             </>
           )}
           {contextMenu.type === "lane" && editMode === "geography" && (
-            <button style={{ borderRadius: 0, border: "none", fontSize: "13px" }} onClick={() => {
+            <button onClick={() => {
               if (!galaxy || contextMenu.id === undefined) return;
               const oldGalaxy = galaxy;
               setGalaxy({ ...galaxy, hyperlanes: galaxy.hyperlanes.filter((_, i) => i !== contextMenu.id) });
@@ -700,7 +769,7 @@ export default function ProjectEditorPage() {
             }}>Remove hyperlane</button>
           )}
           {contextMenu.type === "star" && editMode === "political" && (
-            <button style={{ borderRadius: 0, border: "none", fontSize: "13px" }} onClick={() => {
+            <button onClick={() => {
               if (!galaxy || contextMenu.id === undefined) return;
               const oldGalaxy = galaxy;
               const newStars = [...galaxy.stars];
@@ -720,7 +789,7 @@ export default function ProjectEditorPage() {
 
       {/* Modal */}
       {modal && (
-        <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1200 }}>
+        <div className="modal-backdrop">
           <div className="panel" style={{ maxWidth: "380px", width: "90%" }}>
             <h3 style={{ marginBottom: "8px" }}>{modal.title}</h3>
             <p style={{ marginBottom: "16px", color: "var(--muted)" }}>{modal.message}</p>
@@ -729,19 +798,27 @@ export default function ProjectEditorPage() {
         </div>
       )}
 
-      {/* Political sidebar */}
-      {viewMode === "galaxy" && editMode === "political" && (
-        <div className="sidebar" style={{ left: 0, top: "48px", bottom: "72px", width: "360px", borderRadius: "0 12px 0 0" }}>
-          <h3 style={{ marginBottom: "10px" }}>Political Editor</h3>
-          {adminFocus.length > 0 && <button onClick={() => setAdminFocus(adminFocus.slice(0, -1))} style={{ marginBottom: "8px", fontSize: "12px", padding: "5px 10px" }}>Unfocus</button>}
-          <div style={{ display: "flex", gap: "8px", alignItems: "center", margin: "10px 0" }}>
-            <input type="text" value={newDivisionName} placeholder={adminFocus.length === 0 ? "Search or add Country" : `New ${currentAdminLabel}`}
-              onChange={(e) => setNewDivisionName(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") addAdminDivision(); }}
-              style={{ flex: 1, padding: "6px 8px" }} />
-            <button onClick={addAdminDivision} disabled={!canAddDivision} style={{ fontSize: "12px", padding: "6px 10px" }}>Add</button>
+      {/* Political editor dock */}
+      {viewMode === "galaxy" && editMode === "political" && !showCodex && (
+        <div className="dock left">
+          <div className="dock-header">
+            <div>
+              <h3>Political Editor</h3>
+              <div className="sub">
+                {adminFocus.length === 0 ? "Countries" : `${currentAdminLabel}s`}
+                {selectedAdminForPaint !== null && " · click stars to paint"}
+              </div>
+            </div>
+            {adminFocus.length > 0 && <button className="btn btn-sm btn-ghost" onClick={() => setAdminFocus(adminFocus.slice(0, -1))}>↑ Up</button>}
           </div>
-          <div style={{ maxHeight: "400px", overflowY: "auto" }}>
+          <div className="dock-body">
+          <div className="field-row" style={{ marginBottom: "12px" }}>
+            <input type="text" className="field-input" value={newDivisionName} placeholder={adminFocus.length === 0 ? "Search or add Country" : `New ${currentAdminLabel}`}
+              onChange={(e) => setNewDivisionName(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") addAdminDivision(); }} />
+            <button className="btn btn-sm" onClick={addAdminDivision} disabled={!canAddDivision}>Add</button>
+          </div>
+          <div>
             {(() => {
               let divisions: any[] = [];
               if (adminFocus.length === 0) {
@@ -758,10 +835,11 @@ export default function ProjectEditorPage() {
                 }
                 divisions = current.map((d: any, i: number) => ({ name: d.name, color: d.color, index: i, hasSub: "sectors" in d ? d.sectors.length > 0 : "provinces" in d ? d.provinces.length > 0 : false, level: adminFocus.length }));
               }
+              if (divisions.length === 0) return <div className="event-empty">No {currentAdminLabel.toLowerCase()}s yet. Add one above.</div>;
               return divisions.map((div) => (
-                <div key={`${div.level}-${div.index}`} style={{ margin: "5px 0", display: "flex", alignItems: "center", gap: "5px", backgroundColor: selectedAdminForPaint === div.index ? "rgba(158,252,255,0.15)" : "transparent", padding: "3px 4px", borderRadius: "6px" }}>
-                  <span style={{ flex: 1, fontSize: "13px" }}>{div.name}</span>
-                  <input type="color" value={rgbToHex(div.color)}
+                <div key={`${div.level}-${div.index}`} className={`list-row ${selectedAdminForPaint === div.index ? "selected" : ""}`}>
+                  <span className="grow">{div.name}</span>
+                  <input type="color" className="color-swatch" value={rgbToHex(div.color)}
                     onInput={(e) => {
                       const newColor = hexToRgb(e.currentTarget.value);
                       const newDefs = [...countryDefs];
@@ -779,31 +857,63 @@ export default function ProjectEditorPage() {
                       else if (adminFocus.length === 2) newDefs[adminFocus[0] as number].sectors[adminFocus[1] as number].provinces[div.index].color = newColor;
                       else if (adminFocus.length === 3) newDefs[adminFocus[0] as number].sectors[adminFocus[1] as number].provinces[adminFocus[2] as number].clusters[div.index].color = newColor;
                       setCountryDefs(newDefs); saveCountries(newDefs);
-                    }}
-                    style={{ width: "28px", height: "20px", border: "none", padding: 0 }} />
-                  <button onClick={() => setSelectedAdminForPaint(div.index)} style={{ fontSize: "11px", padding: "3px 7px" }}>Select</button>
-                  {adminFocus.length === 0 && <button onClick={() => setActiveCountryTimeline((c) => c === div.index ? null : div.index)} style={{ fontSize: "11px", padding: "3px 7px" }}>Timeline</button>}
-                  {div.hasSub && <button onClick={() => setAdminFocus([...adminFocus, div.index])} style={{ fontSize: "11px", padding: "3px 7px" }}>Focus</button>}
+                    }} />
+                  <button className={`btn btn-sm ${selectedAdminForPaint === div.index ? "" : "btn-ghost"}`} onClick={() => setSelectedAdminForPaint((p) => p === div.index ? null : div.index)}>{selectedAdminForPaint === div.index ? "Painting" : "Paint"}</button>
+                  {adminFocus.length === 0 && <button className="btn btn-sm btn-ghost" onClick={() => setActiveCountryTimeline((c) => c === div.index ? null : div.index)}>History</button>}
+                  {div.hasSub && <button className="btn btn-sm btn-ghost" onClick={() => setAdminFocus([...adminFocus, div.index])}>↳</button>}
                 </div>
               ));
             })()}
           </div>
+          </div>
         </div>
       )}
 
-      {/* Country timeline sidebar */}
-      {viewMode === "galaxy" && editMode === "political" && activeCountry && (
-        <div className="sidebar" style={{ left: "360px", top: "48px", bottom: "72px", width: "320px", borderRadius: "0 12px 0 0" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px" }}>
+      {/* Country detail dock */}
+      {viewMode === "galaxy" && editMode === "political" && activeCountry && !showCodex && (
+        <div className="dock left" style={{ left: 384 }}>
+          <div className="dock-header">
             <div>
-              <h3>Country Timeline</h3>
-              <div style={{ fontSize: "12px", color: "var(--muted)" }}>{activeCountryDisplay?.name ?? activeCountry.name}</div>
+              <h3>{activeCountryDisplay?.name ?? activeCountry.name}</h3>
+              <div className="sub">Lore &amp; history</div>
             </div>
             <button className="close" onClick={() => setActiveCountryTimeline(null)}>×</button>
           </div>
+          <div className="dock-body">
+          <div className="field">
+            <span className="field-label">Lore</span>
+            <textarea className="field-textarea lore" placeholder="Describe this nation — its founding, culture, ambitions…"
+              value={activeCountry.lore ?? ""}
+              onChange={(e) => {
+                if (activeCountryTimeline == null) return;
+                const newDefs = [...countryDefs]; const country = newDefs[activeCountryTimeline]; if (!country) return;
+                newDefs[activeCountryTimeline] = { ...country, lore: e.target.value };
+                setCountryDefs(newDefs); queueSaveCountries(newDefs);
+              }} />
+          </div>
+
+          <div className="section">
+            <div className="section-title">History</div>
+            <NarrativeEditor
+              events={activeCountry.timeline?.events || []}
+              defaultYear={timelineYear}
+              minYear={TIMELINE_MIN_YEAR}
+              maxYear={TIMELINE_MAX_YEAR}
+              emptyHint="No recorded history. Add a founding, a war, a collapse…"
+              onChange={(events) => {
+                if (activeCountryTimeline == null) return;
+                const newDefs = [...countryDefs]; const country = newDefs[activeCountryTimeline]; if (!country) return;
+                newDefs[activeCountryTimeline] = { ...country, timeline: { events } };
+                setCountryDefs(newDefs); queueSaveCountries(newDefs);
+              }}
+            />
+          </div>
+
+          <div className="section">
+            <div className="section-title">Name &amp; Color over time</div>
           {activeCountryProfileEvents.length === 0 && (
-            <button style={{ width: "100%", marginBottom: "12px", fontSize: "12px" }} onClick={() => { if (activeCountryTimeline == null) return; const newDefs = [...countryDefs]; const country = newDefs[activeCountryTimeline]; if (!country) return; const events = Array.isArray(country.timeline?.events) ? [...country.timeline.events] : []; const currentProfile = getCountryProfileAtYear(country, timelineYear); events.push({ year: clampNumber(timelineYear, TIMELINE_MIN_YEAR, TIMELINE_MAX_YEAR), type: COUNTRY_PROFILE_EVENT_TYPE, data: { name: currentProfile.name, color: currentProfile.color } }); newDefs[activeCountryTimeline] = { ...country, timeline: { events } }; setCountryDefs(newDefs); saveCountries(newDefs); }}>
-              Add name/color event
+            <button className="btn btn-sm btn-ghost" style={{ width: "100%", marginBottom: "12px" }} onClick={() => { if (activeCountryTimeline == null) return; const newDefs = [...countryDefs]; const country = newDefs[activeCountryTimeline]; if (!country) return; const events = Array.isArray(country.timeline?.events) ? [...country.timeline.events] : []; const currentProfile = getCountryProfileAtYear(country, timelineYear); events.push({ year: clampNumber(timelineYear, TIMELINE_MIN_YEAR, TIMELINE_MAX_YEAR), type: COUNTRY_PROFILE_EVENT_TYPE, data: { name: currentProfile.name, color: currentProfile.color } }); newDefs[activeCountryTimeline] = { ...country, timeline: { events } }; setCountryDefs(newDefs); saveCountries(newDefs); }}>
+              + Add name/color change
             </button>
           )}
           {activeCountryProfileEvents.map((entry) => {
@@ -813,9 +923,9 @@ export default function ProjectEditorPage() {
             const nameValue = typeof data.name === "string" ? data.name : (resolvedProfile.name || "");
             const colorValue = Array.isArray(data.color) ? (data.color as [number, number, number]) : (resolvedProfile.color || [255, 255, 255]);
             return (
-              <div key={entry.timelineIndex} style={{ marginBottom: "12px", padding: "10px", borderRadius: "10px", border: "1px solid rgba(158,252,255,0.12)", background: "rgba(0,0,0,0.25)" }}>
-                <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-                  <input type="number" min={TIMELINE_MIN_YEAR} max={TIMELINE_MAX_YEAR} value={event.year}
+              <div key={entry.timelineIndex} className="event-card">
+                <div className="event-head" style={{ marginBottom: 0 }}>
+                  <input type="number" className="field-input event-year" min={TIMELINE_MIN_YEAR} max={TIMELINE_MAX_YEAR} value={event.year}
                     onChange={(e) => {
                       if (activeCountryTimeline == null) return;
                       const nextYear = Number.parseInt(e.target.value, 10);
@@ -824,20 +934,18 @@ export default function ProjectEditorPage() {
                       const events = Array.isArray(country.timeline?.events) ? [...country.timeline.events] : [];
                       const existing = events[entry.timelineIndex]; if (!existing) return;
                       events[entry.timelineIndex] = { ...existing, year: clampNumber(nextYear, TIMELINE_MIN_YEAR, TIMELINE_MAX_YEAR) };
-                      newDefs[activeCountryTimeline] = { ...country, timeline: { events } }; setCountryDefs(newDefs); saveCountries(newDefs);
-                    }}
-                    style={{ width: "80px", padding: "5px 8px" }} />
-                  <input type="text" value={nameValue}
+                      newDefs[activeCountryTimeline] = { ...country, timeline: { events } }; setCountryDefs(newDefs); queueSaveCountries(newDefs);
+                    }} />
+                  <input type="text" className="field-input event-title" value={nameValue}
                     onChange={(e) => {
                       if (activeCountryTimeline == null) return;
                       const newDefs = [...countryDefs]; const country = newDefs[activeCountryTimeline]; if (!country) return;
                       const events = [...(Array.isArray(country.timeline?.events) ? country.timeline.events : [])];
                       const existing = events[entry.timelineIndex]; if (!existing) return;
                       events[entry.timelineIndex] = { ...existing, data: { ...(existing.data || {}), name: e.target.value } };
-                      newDefs[activeCountryTimeline] = { ...country, timeline: { events } }; setCountryDefs(newDefs); saveCountries(newDefs);
-                    }}
-                    style={{ flex: 1, padding: "5px 8px" }} />
-                  <input type="color" value={rgbToHex(colorValue)}
+                      newDefs[activeCountryTimeline] = { ...country, timeline: { events } }; setCountryDefs(newDefs); queueSaveCountries(newDefs);
+                    }} />
+                  <input type="color" className="color-swatch" value={rgbToHex(colorValue)}
                     onChange={(e) => {
                       if (activeCountryTimeline == null) return;
                       const nextColor = hexToRgb(e.target.value);
@@ -846,128 +954,210 @@ export default function ProjectEditorPage() {
                       const existing = events[entry.timelineIndex]; if (!existing) return;
                       events[entry.timelineIndex] = { ...existing, data: { ...(existing.data || {}), color: nextColor } };
                       newDefs[activeCountryTimeline] = { ...country, timeline: { events } }; setCountryDefs(newDefs); saveCountries(newDefs);
-                    }}
-                    style={{ width: "32px", height: "24px", border: "none", padding: 0 }} />
+                    }} />
                 </div>
               </div>
             );
           })}
           {activeCountryProfileEvents.length > 0 && (
-            <button style={{ width: "100%", fontSize: "12px" }} onClick={() => {
+            <button className="btn btn-sm btn-ghost" style={{ width: "100%" }} onClick={() => {
               if (activeCountryTimeline == null) return;
               const newDefs = [...countryDefs]; const country = newDefs[activeCountryTimeline]; if (!country) return;
               const events = Array.isArray(country.timeline?.events) ? [...country.timeline.events] : [];
               const currentProfile = getCountryProfileAtYear(country, timelineYear);
               events.push({ year: clampNumber(timelineYear, TIMELINE_MIN_YEAR, TIMELINE_MAX_YEAR), type: COUNTRY_PROFILE_EVENT_TYPE, data: { name: currentProfile.name, color: currentProfile.color } });
               newDefs[activeCountryTimeline] = { ...country, timeline: { events } }; setCountryDefs(newDefs); saveCountries(newDefs);
-            }}>Add event</button>
+            }}>+ Add name/color change</button>
           )}
+          </div>
+          </div>
         </div>
       )}
 
-      {/* System view sidebar */}
-      {viewMode === "system" && editedStar && (
-        <div className="sidebar right" style={{ top: "48px", bottom: "72px" }}>
+      {/* System inspector dock */}
+      {viewMode === "system" && editedStar && !showCodex && (
+        <div className="dock right">
           {editedBody ? (
             <>
-              <h3>Body Editor</h3>
-              <button onClick={() => setSelection({ type: "star", id: selectedStar! })} style={{ marginBottom: "10px", fontSize: "12px" }}>← Star</button>
-              <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-                <label style={{ fontSize: "13px", color: "var(--muted)" }}>Name<input type="text" value={editedBody.name} onChange={(e) => { const nextBody = { ...editedBody, name: e.target.value }; setEditedBody(nextBody); if (selectedStar == null || !editedStar) return; const updatedBodies = [...editedStar.bodies]; updatedBodies[(selection as any).bodyIdx] = nextBody; suppressAutosaveRef.current = true; setEditedStar({ ...editedStar, bodies: updatedBodies }); if (galaxy) { const oldGalaxy = galaxy; const newGalaxy = { ...galaxy, stars: [...galaxy.stars] }; newGalaxy.stars[selectedStar] = { ...editedStar, bodies: updatedBodies }; setGalaxy(newGalaxy); updateBodyOnServer(selectedStar, (selection as any).bodyIdx, nextBody, oldGalaxy); } }} style={{ display: "block", width: "100%", marginTop: "4px", padding: "7px 10px" }} /></label>
-                <label style={{ fontSize: "13px", color: "var(--muted)" }}>Type<select value={editedBody.type} onChange={(e) => { const nextBody = { ...editedBody, type: e.target.value }; setEditedBody(nextBody); if (selectedStar == null || !editedStar) return; const updatedBodies = [...editedStar.bodies]; updatedBodies[(selection as any).bodyIdx] = nextBody; suppressAutosaveRef.current = true; setEditedStar({ ...editedStar, bodies: updatedBodies }); if (galaxy) { const oldGalaxy = galaxy; const newGalaxy = { ...galaxy, stars: [...galaxy.stars] }; newGalaxy.stars[selectedStar] = { ...editedStar, bodies: updatedBodies }; setGalaxy(newGalaxy); updateBodyOnServer(selectedStar, (selection as any).bodyIdx, nextBody, oldGalaxy); } }} style={{ display: "block", width: "100%", marginTop: "4px", padding: "7px 10px" }}>
-                  <option value="terrestrial">Terrestrial</option><option value="gas_giant">Gas Giant</option><option value="ice_giant">Ice Giant</option><option value="asteroid_belt">Asteroid Belt</option>
-                </select></label>
+              <div className="dock-header">
+                <div>
+                  <h3>{editedBody.name || "Celestial Body"}</h3>
+                  <div className="sub">{editedBody.type.replace(/_/g, " ")} · in {editedStar.name || "system"}</div>
+                </div>
+                <button className="btn btn-sm btn-ghost" onClick={() => setSelection({ type: "star", id: selectedStar! })}>← System</button>
               </div>
-              <div style={{ display: "flex", gap: "8px", marginTop: "12px" }}>
-                <button onClick={() => setSelection({ type: "star", id: selectedStar! })} style={{ fontSize: "12px" }}>Done</button>
-                <button onClick={() => { if (!editedStar || selection?.type !== "body") return; if (!confirm(`Delete ${editedBody.name}?`)) return; const oldGalaxy = galaxy; const newBodies = editedStar.bodies.filter((_, idx) => idx !== selection.bodyIdx); suppressAutosaveRef.current = true; setEditedStar({ ...editedStar, bodies: newBodies }); if (galaxy && selectedStar != null) { const newGalaxy = { ...galaxy, stars: [...galaxy.stars] }; newGalaxy.stars[selectedStar] = { ...editedStar, bodies: newBodies }; setGalaxy(newGalaxy); deleteBodyOnServer(selectedStar, selection.bodyIdx, oldGalaxy); } setEditedBody(undefined); setSelection({ type: "star", id: selectedStar! }); }} style={{ fontSize: "12px", background: "rgba(255,80,80,0.12)", borderColor: "rgba(255,80,80,0.3)" }}>Delete</button>
+              <div className="dock-body">
+                <div className="field">
+                  <span className="field-label">Name</span>
+                  <input type="text" className="field-input" value={editedBody.name} onChange={(e) => patchEditedBody({ name: e.target.value })} />
+                </div>
+                <div className="field">
+                  <span className="field-label">Type</span>
+                  <select className="field-select" value={editedBody.type} onChange={(e) => patchEditedBody({ type: e.target.value })}>
+                    <option value="terrestrial">Terrestrial</option><option value="gas_giant">Gas Giant</option><option value="ice_giant">Ice Giant</option><option value="asteroid_belt">Asteroid Belt</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <span className="field-label">Lore</span>
+                  <textarea className="field-textarea lore" placeholder="Geography, inhabitants, points of interest…" value={editedBody.lore ?? ""} onChange={(e) => patchEditedBody({ lore: e.target.value })} />
+                </div>
+                <button className="btn btn-sm btn-danger" style={{ width: "100%" }} onClick={() => {
+                  if (!editedStar || selection?.type !== "body") return;
+                  if (!confirm(`Delete ${editedBody.name}?`)) return;
+                  const newBodies = editedStar.bodies.filter((_, idx) => idx !== selection.bodyIdx);
+                  setEditedBody(undefined);
+                  setSelection({ type: "star", id: selectedStar! });
+                  setEditedStar({ ...editedStar, bodies: newBodies });
+                  syncCanvasStar({ ...editedStar, bodies: newBodies });
+                }}>Delete body</button>
               </div>
             </>
           ) : (
             <>
-              <h3>Star Editor</h3>
-              <div style={{ display: "flex", flexDirection: "column", gap: "10px", marginTop: "10px" }}>
-                <label style={{ fontSize: "13px", color: "var(--muted)" }}>Name<input type="text" value={editedStar.name} onChange={(e) => { const nextName = e.target.value; suppressAutosaveRef.current = true; setEditedStar({ ...editedStar, name: nextName }); if (selectedStar != null) { updateStarMetaOnServer(selectedStar, { name: nextName }); if (galaxy) { const newGalaxy = { ...galaxy, stars: [...galaxy.stars] }; newGalaxy.stars[selectedStar] = { ...editedStar, name: nextName }; setGalaxy(newGalaxy); } } }} style={{ display: "block", width: "100%", marginTop: "4px", padding: "7px 10px" }} /></label>
-                <label style={{ fontSize: "13px", color: "var(--muted)" }}>Type<select value={editedStar.star_type} onChange={(e) => { const nextType = e.target.value; suppressAutosaveRef.current = true; setEditedStar({ ...editedStar, star_type: nextType }); if (selectedStar != null) { updateStarMetaOnServer(selectedStar, { star_type: nextType }); if (galaxy) { const newGalaxy = { ...galaxy, stars: [...galaxy.stars] }; newGalaxy.stars[selectedStar] = { ...editedStar, star_type: nextType }; setGalaxy(newGalaxy); } } }} style={{ display: "block", width: "100%", marginTop: "4px", padding: "7px 10px" }}>
-                  <option value="O">O</option><option value="B">B</option><option value="A">A</option><option value="F">F</option><option value="G">G</option><option value="K">K</option><option value="M">M</option>
-                </select></label>
-                <label style={{ fontSize: "13px", color: "var(--muted)" }}>Description<textarea value={editedStar.description} onChange={(e) => { const nextDesc = e.target.value; suppressAutosaveRef.current = true; setEditedStar({ ...editedStar, description: nextDesc }); if (selectedStar != null) { updateStarMetaOnServer(selectedStar, { description: nextDesc }); if (galaxy) { const newGalaxy = { ...galaxy, stars: [...galaxy.stars] }; newGalaxy.stars[selectedStar] = { ...editedStar, description: nextDesc }; setGalaxy(newGalaxy); } } }} style={{ display: "block", width: "100%", marginTop: "4px", padding: "7px 10px", resize: "vertical", minHeight: "80px" }} /></label>
+              <div className="dock-header">
+                <div>
+                  <h3>{editedStar.name || "Unnamed System"}</h3>
+                  <div className="sub">{editedStar.description || `${editedStar.star_type}-type star`}</div>
+                </div>
+                <button className="btn btn-sm btn-ghost" onClick={() => setViewMode("galaxy")}>← Galaxy</button>
               </div>
-              <h4 style={{ marginTop: "14px", marginBottom: "8px" }}>Admin Levels</h4>
-              <datalist id="countries">{displayCountryDefs.map((c, i) => <option key={i} value={c.name} />)}</datalist>
-              {[{ level: 0, name: "Country" }, { level: 1, name: "Sector" }, { level: 2, name: "Province" }, { level: 3, name: "Cluster" }]
-                .filter(({ level }) => level === 0 || editedStar.admin_levels[level - 1] != null)
-                .map(({ level, name }) => {
-                  const options = getDivisionOptions(level, editedStar.admin_levels);
-                  const currentName = getDivisionName(level, editedStar.admin_levels);
-                  const displayed = adminDraft[level] ?? currentName;
-                  const countryIdx = editedStar.admin_levels[0];
-                  const country = level === 0 && countryIdx != null ? countryDefs[countryIdx] : null;
+              <div className="dock-body">
+              <div className="field-row">
+                <div className="field">
+                  <span className="field-label">Name</span>
+                  <input type="text" className="field-input" value={editedStar.name} onChange={(e) => patchEditedStar({ name: e.target.value })} />
+                </div>
+                <div className="field" style={{ flex: "0 0 70px" }}>
+                  <span className="field-label">Class</span>
+                  <select className="field-select" value={editedStar.star_type} onChange={(e) => patchEditedStar({ star_type: e.target.value })}>
+                    <option value="O">O</option><option value="B">B</option><option value="A">A</option><option value="F">F</option><option value="G">G</option><option value="K">K</option><option value="M">M</option>
+                  </select>
+                </div>
+              </div>
+              <div className="field">
+                <span className="field-label">Tagline</span>
+                <input type="text" className="field-input" placeholder="A short one-liner" value={editedStar.description} onChange={(e) => patchEditedStar({ description: e.target.value })} />
+              </div>
+              <div className="field">
+                <span className="field-label">Lore</span>
+                <textarea className="field-textarea lore" placeholder="Write the story of this system — its peoples, conflicts, and secrets…" value={editedStar.lore ?? ""} onChange={(e) => patchEditedStar({ lore: e.target.value })} />
+              </div>
+
+              <div className="section">
+                <div className="section-title">Administration</div>
+                <datalist id="countries">{displayCountryDefs.map((c, i) => <option key={i} value={c.name} />)}</datalist>
+                {[{ level: 0, name: "Country" }, { level: 1, name: "Sector" }, { level: 2, name: "Province" }, { level: 3, name: "Cluster" }]
+                  .filter(({ level }) => level === 0 || editedStar.admin_levels[level - 1] != null)
+                  .map(({ level, name }) => {
+                    const options = getDivisionOptions(level, editedStar.admin_levels);
+                    const currentName = getDivisionName(level, editedStar.admin_levels);
+                    const displayed = adminDraft[level] ?? currentName;
+                    const countryIdx = editedStar.admin_levels[0];
+                    const country = level === 0 && countryIdx != null ? countryDefs[countryIdx] : null;
+                    return (
+                      <div key={level} className="field-row" style={{ marginBottom: "6px" }}>
+                        <label style={{ fontSize: "12px", color: "var(--muted)", minWidth: "62px" }}>{name}</label>
+                        <input type="text" className="field-input" list={level === 0 ? "countries" : `divisions-${level}`} value={displayed}
+                          onChange={(e) => {
+                            const value = e.target.value;
+                            setAdminDraft((d) => ({ ...d, [level]: value }));
+                            const opts = getDivisionOptions(level, editedStar.admin_levels);
+                            const idx = opts.indexOf(value);
+                            if (value === "") { const newLevels = [...editedStar.admin_levels]; newLevels[level] = null; setEditedStar({ ...editedStar, admin_levels: newLevels }); setAdminDraft((d) => { const copy = { ...d }; delete copy[level]; return copy; }); }
+                            else if (idx >= 0) { const newLevels = [...editedStar.admin_levels]; newLevels[level] = idx; setEditedStar({ ...editedStar, admin_levels: newLevels }); setAdminDraft((d) => { const copy = { ...d }; delete copy[level]; return copy; }); }
+                          }}
+                          onKeyDown={(e) => { if (e.key === "Enter") handleAdminConfirm(level, e.currentTarget.value.trim()); }}
+                          onBlur={(e) => handleAdminConfirm(level, e.target.value.trim())} />
+                        {country && <input type="color" className="color-swatch" value={rgbToHex(country.color)} onInput={(e) => { if (countryIdx != null) { const newDefs = [...countryDefs]; newDefs[countryIdx].color = hexToRgb(e.currentTarget.value); setCountryDefs(newDefs); } }} onChange={(e) => { if (countryIdx != null) { const newDefs = [...countryDefs]; newDefs[countryIdx].color = hexToRgb(e.target.value); setCountryDefs(newDefs); saveCountries(newDefs); } }} />}
+                        {level > 0 && <datalist id={`divisions-${level}`}>{options.map((opt, i) => <option key={i} value={opt} />)}</datalist>}
+                      </div>
+                    );
+                  })}
+              </div>
+
+              <div className="section">
+                <div className="section-title">Celestial Bodies</div>
+                <div className="field-row" style={{ marginBottom: "10px" }}>
+                  <input type="text" className="field-input" value={newBodyName} placeholder="Body name" onChange={(e) => setNewBodyName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addBodyToStar(); }} />
+                  <select className="field-select" style={{ width: "auto" }} value={newBodyType} onChange={(e) => setNewBodyType(e.target.value)}>
+                    <option value="terrestrial">Terrestrial</option><option value="gas_giant">Gas Giant</option><option value="ice_giant">Ice Giant</option><option value="asteroid_belt">Belt</option>
+                  </select>
+                  <button className="btn btn-sm" onClick={addBodyToStar}>Add</button>
+                </div>
+                {editedStar.bodies.length === 0 && <div className="event-empty">No bodies yet.</div>}
+                {editedStar.bodies.map((body, idx) => {
+                  const isSelected = selection?.type === "body" && selection.bodyIdx === idx;
                   return (
-                    <div key={level} style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "6px" }}>
-                      <label style={{ fontSize: "12px", color: "var(--muted)", minWidth: "60px" }}>{name}</label>
-                      <input type="text" list={level === 0 ? "countries" : `divisions-${level}`} value={displayed}
-                        onChange={(e) => {
-                          const value = e.target.value;
-                          setAdminDraft((d) => ({ ...d, [level]: value }));
-                          const opts = getDivisionOptions(level, editedStar.admin_levels);
-                          const idx = opts.indexOf(value);
-                          if (value === "") { const newLevels = [...editedStar.admin_levels]; newLevels[level] = null; setEditedStar({ ...editedStar, admin_levels: newLevels }); setAdminDraft((d) => { const copy = { ...d }; delete copy[level]; return copy; }); }
-                          else if (idx >= 0) { const newLevels = [...editedStar.admin_levels]; newLevels[level] = idx; setEditedStar({ ...editedStar, admin_levels: newLevels }); setAdminDraft((d) => { const copy = { ...d }; delete copy[level]; return copy; }); }
-                        }}
-                        onKeyDown={(e) => { if (e.key === "Enter") handleAdminConfirm(level, e.currentTarget.value.trim()); }}
-                        onBlur={(e) => handleAdminConfirm(level, e.target.value.trim())}
-                        style={{ flex: 1, padding: "5px 8px", fontSize: "12px" }} />
-                      {country && <input type="color" value={rgbToHex(country.color)} onInput={(e) => { if (countryIdx != null) { const newDefs = [...countryDefs]; newDefs[countryIdx].color = hexToRgb(e.currentTarget.value); setCountryDefs(newDefs); } }} onChange={(e) => { if (countryIdx != null) { const newDefs = [...countryDefs]; newDefs[countryIdx].color = hexToRgb(e.target.value); setCountryDefs(newDefs); saveCountries(newDefs); } }} style={{ width: "26px", height: "20px", border: "none", padding: 0 }} />}
-                      {level > 0 && <datalist id={`divisions-${level}`}>{options.map((opt, i) => <option key={i} value={opt} />)}</datalist>}
+                    <div key={idx} className={`list-row ${isSelected ? "selected" : ""}`}>
+                      <span className="grow">{body.name}</span>
+                      <span className="meta">{body.type.replace(/_/g, " ")}</span>
+                      <button className="btn btn-sm btn-ghost" onClick={() => setSelection({ type: "body", starId: selectedStar!, bodyIdx: idx })}>Edit</button>
                     </div>
                   );
                 })}
-              <h4 style={{ marginTop: "14px", marginBottom: "8px" }}>Celestial Bodies</h4>
-              <div style={{ display: "flex", gap: "8px", marginBottom: "8px" }}>
-                <input type="text" value={newBodyName} placeholder="Body name" onChange={(e) => setNewBodyName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addBodyToStar(); }} style={{ flex: 1, padding: "6px 8px", fontSize: "12px" }} />
-                <select value={newBodyType} onChange={(e) => setNewBodyType(e.target.value)} style={{ padding: "6px 8px", fontSize: "12px" }}>
-                  <option value="terrestrial">Terrestrial</option><option value="gas_giant">Gas Giant</option><option value="ice_giant">Ice Giant</option><option value="asteroid_belt">Belt</option>
-                </select>
-                <button onClick={addBodyToStar} style={{ fontSize: "12px", padding: "6px 10px" }}>Add</button>
               </div>
-              {editedStar.bodies.map((body, idx) => {
-                const isSelected = selection?.type === "body" && selection.bodyIdx === idx;
-                return (
-                  <div key={idx} style={{ display: "flex", alignItems: "center", gap: "8px", padding: "4px 6px", borderRadius: "6px", backgroundColor: isSelected ? "rgba(158,252,255,0.12)" : "transparent", marginBottom: "4px" }}>
-                    <span style={{ flex: 1, fontSize: "13px" }}>{body.name}</span>
-                    <span style={{ fontSize: "11px", color: "var(--muted)" }}>{body.type.replace(/_/g, " ")}</span>
-                    <button onClick={() => setSelection({ type: "body", starId: selectedStar!, bodyIdx: idx })} style={{ fontSize: "11px", padding: "3px 7px" }}>Edit</button>
-                  </div>
-                );
-              })}
-              <button onClick={saveStar} style={{ marginTop: "14px", width: "100%", fontSize: "13px" }}>Save star</button>
+
+              <div className="section">
+                <div className="section-title">System History</div>
+                <NarrativeEditor
+                  events={editedStar.timeline?.events || []}
+                  defaultYear={timelineYear}
+                  minYear={TIMELINE_MIN_YEAR}
+                  maxYear={TIMELINE_MAX_YEAR}
+                  emptyHint="No recorded events. Add settlements, battles, discoveries…"
+                  onChange={setStarTimelineEvents}
+                />
+              </div>
+              </div>
             </>
           )}
         </div>
       )}
 
-      {/* Bottom bar */}
-      <div className="bottom-bar">
-        <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-          {viewMode === "system" && <button onClick={() => setViewMode("galaxy")} style={{ fontSize: "13px" }}>← Galaxy</button>}
-          <button onClick={() => refreshGalaxy()} disabled={loading} style={{ fontSize: "13px" }}>
-            {loading ? "Loading..." : "Refresh"}
-          </button>
-        </div>
-        <div style={{ flex: 1, display: "flex", alignItems: "center", gap: "14px", margin: "0 18px" }}>
-          <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: "4px" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", fontSize: "11px", color: "var(--muted)" }}>
-              <span>{TIMELINE_MIN_YEAR}</span><span>{TIMELINE_MAX_YEAR}</span>
+      {/* Galaxy Codex */}
+      {showCodex && (
+        <div className="dock codex">
+          <div className="dock-header">
+            <div>
+              <h3>Galaxy Codex</h3>
+              <div className="sub">The overarching story of your world</div>
             </div>
-            <input type="range" min={TIMELINE_MIN_YEAR} max={TIMELINE_MAX_YEAR} value={timelineYear} onChange={(e) => setTimelineYear(clampNumber(Number(e.target.value), TIMELINE_MIN_YEAR, TIMELINE_MAX_YEAR))} style={{ width: "100%" }} />
+            <button className="close" onClick={() => { saveOverview(overviewDraft); setShowCodex(false); }}>×</button>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-            <span style={{ fontSize: "12px", color: "var(--muted)" }}>Year</span>
-            <input type="text" inputMode="numeric" value={timelineInput} onChange={(e) => setTimelineInput(e.target.value)} onBlur={commitTimelineInput} onKeyDown={(e) => { if (e.key === "Enter") commitTimelineInput(); }} style={{ width: "80px", padding: "5px 8px", fontSize: "13px" }} />
+          <div className="dock-body">
+            <textarea
+              className="field-textarea lore"
+              style={{ minHeight: "calc(100vh - 280px)" }}
+              placeholder="Write the grand narrative — the ages, the powers, the turning points of your galaxy…"
+              value={overviewDraft}
+              onChange={(e) => { setOverviewDraft(e.target.value); queueSaveOverview(e.target.value); }}
+            />
           </div>
         </div>
-        <div style={{ fontSize: "13px", color: "var(--muted)", minWidth: "120px", textAlign: "right" }}>{status}</div>
+      )}
+
+      {/* Bottom timeline bar */}
+      <div className="timeline-bar">
+        {viewMode === "system" && <button className="btn btn-sm btn-ghost" onClick={() => setViewMode("galaxy")}>← Galaxy</button>}
+        <button className="btn btn-sm btn-ghost" onClick={() => refreshGalaxy()} disabled={loading}>{loading ? "Loading…" : "↻ Refresh"}</button>
+        <div className="timeline-track">
+          <div className="timeline-scale">
+            <span>{TIMELINE_MIN_YEAR}</span>
+            <span style={{ color: "var(--accent)" }}>Year {timelineYear}</span>
+            <span>{TIMELINE_MAX_YEAR}</span>
+          </div>
+          <div className="timeline-ticks">
+            {timelineMarkers.map((y) => (
+              <div key={y} className="timeline-tick" title={`Event in ${y}`}
+                style={{ left: `${((y - TIMELINE_MIN_YEAR) / (TIMELINE_MAX_YEAR - TIMELINE_MIN_YEAR)) * 100}%` }} />
+            ))}
+          </div>
+          <input type="range" min={TIMELINE_MIN_YEAR} max={TIMELINE_MAX_YEAR} value={timelineYear} onChange={(e) => setTimelineYear(clampNumber(Number(e.target.value), TIMELINE_MIN_YEAR, TIMELINE_MAX_YEAR))} style={{ width: "100%" }} />
+        </div>
+        <div className="year-box">
+          <span style={{ fontSize: "12px", color: "var(--muted)" }}>Year</span>
+          <input type="text" className="field-input year-input" inputMode="numeric" value={timelineInput} onChange={(e) => setTimelineInput(e.target.value)} onBlur={commitTimelineInput} onKeyDown={(e) => { if (e.key === "Enter") commitTimelineInput(); }} />
+        </div>
       </div>
     </div>
   );

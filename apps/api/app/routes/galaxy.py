@@ -18,6 +18,7 @@ from galaxyforge.storage import (
     load_resource_definitions,
     save_country_definitions,
     save_galaxy,
+    set_galaxy_overview,
     update_body as update_body_in_store,
     update_star as update_star_in_store,
     update_star_fields as update_star_fields_in_store,
@@ -35,6 +36,7 @@ from ..schemas.galaxy import (
     SaveGalaxyRequest,
     UpdateBodyRequest,
     UpdateCountriesRequest,
+    UpdateOverviewRequest,
     UpdateStarMetaRequest,
     UpdateStarRequest,
 )
@@ -246,3 +248,13 @@ def update_countries(
 ):
     save_country_definitions(project_id, payload.countries)
     return {"countries": payload.countries}
+
+
+@router.put("/overview")
+def update_overview(
+    project_id: str,
+    payload: UpdateOverviewRequest,
+    _project=Depends(_write_access),
+):
+    set_galaxy_overview(project_id, payload.overview)
+    return {"overview": payload.overview}

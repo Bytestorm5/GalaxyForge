@@ -5,6 +5,7 @@ export interface CelestialBody {
   angle_deg: number;
   radius_km: number;
   color?: [number, number, number];
+  lore?: string;
 }
 
 export interface TimelineEvent {
@@ -22,6 +23,7 @@ export interface Star {
   y: number;
   name: string;
   description: string;
+  lore?: string;
   star_type: string;
   admin_levels: (number | null)[];
   bodies: CelestialBody[];
@@ -48,23 +50,27 @@ export interface ResourceDefinition {
 export interface ClusterDefinition {
   name: string;
   color: [number, number, number];
+  lore?: string;
 }
 
 export interface ProvinceDefinition {
   name: string;
   color: [number, number, number];
+  lore?: string;
   clusters: ClusterDefinition[];
 }
 
 export interface SectorDefinition {
   name: string;
   color: [number, number, number];
+  lore?: string;
   provinces: ProvinceDefinition[];
 }
 
 export interface CountryDefinition {
   name: string;
   color: [number, number, number];
+  lore?: string;
   sectors: SectorDefinition[];
   timeline: Timeline;
 }
@@ -72,6 +78,7 @@ export interface CountryDefinition {
 export interface Galaxy {
   width: number;
   height: number;
+  overview?: string;
   stars: Star[];
   hyperlanes: Hyperlane[];
   resources: ResourceRegion[];
